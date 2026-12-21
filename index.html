@@ -1,0 +1,1878 @@
+<!DOCTYPE html>
+<html lang="zh-CN" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>CineVibe Graph · 电影气质星图 (50部定制版)</title>
+  <!-- Tailwind CSS CDN -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <!-- D3.js v7 for Force Simulation & Zoom/Pan -->
+  <script src="https://d3js.org/d3.v7.min.js"></script>
+  <style>
+    @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap');
+
+    body {
+      font-family: 'Inter', -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+      background-color: #070B14;
+      color: #F8FAFC;
+      margin: 0;
+      padding: 0;
+      overflow: hidden;
+      touch-action: none;
+    }
+
+    /* Custom subtle scrollbar */
+    ::-webkit-scrollbar {
+      width: 5px;
+    }
+    ::-webkit-scrollbar-track {
+      background: transparent;
+    }
+    ::-webkit-scrollbar-thumb {
+      background: rgba(148, 163, 184, 0.25);
+      border-radius: 9999px;
+    }
+    ::-webkit-scrollbar-thumb:hover {
+      background: rgba(148, 163, 184, 0.45);
+    }
+
+    /* Smooth drawer slide transition */
+    #movie-drawer {
+      transition: transform 0.35s cubic-bezier(0.16, 1, 0.3, 1), opacity 0.25s ease;
+    }
+    #movie-drawer.drawer-closed {
+      transform: translateX(-100%);
+      opacity: 0;
+      pointer-events: none;
+    }
+    #movie-drawer.drawer-open {
+      transform: translateX(0);
+      opacity: 1;
+      pointer-events: auto;
+    }
+
+    /* Edge hover card transition */
+    #edge-tooltip {
+      transition: opacity 0.2s ease, transform 0.2s ease;
+    }
+    #edge-tooltip.tooltip-hidden {
+      opacity: 0;
+      transform: translate(-50%, 10px);
+      pointer-events: none;
+    }
+    #edge-tooltip.tooltip-visible {
+      opacity: 1;
+      transform: translate(-50%, 0);
+      pointer-events: none;
+    }
+  </style>
+</head>
+<body class="relative w-screen h-screen bg-[#070B14] overflow-hidden select-none">
+
+  <!-- Full-screen Interactive Star Map Canvas -->
+  <canvas id="graph-canvas" class="block w-full h-full cursor-grab active:cursor-grabbing"></canvas>
+
+  <!-- Top-Left Floating Header + Search + Watch Status Filter -->
+  <header class="absolute top-4 left-4 sm:top-5 sm:left-6 z-20 flex flex-col gap-2.5 max-w-[calc(100vw-5.5rem)] sm:max-w-md pointer-events-none">
+    <div class="pointer-events-auto">
+      <div class="flex items-center gap-2.5">
+        <span class="w-2.5 h-2.5 rounded-full bg-amber-400 shadow-[0_0_12px_#F59E0B] animate-pulse shrink-0"></span>
+        <h1 class="text-base sm:text-lg font-bold text-slate-100 tracking-wide drop-shadow truncate">
+          CineVibe Graph · 50部定制星图
+        </h1>
+      </div>
+      <p class="text-[11px] text-slate-400 mt-0.5 hidden sm:block">
+        悬停连线看“为什么像” · 点击星体看详情 · 滚轮缩放拖拽
+      </p>
+    </div>
+
+    <!-- Search Bar & Watch Status Toggle -->
+    <div class="flex flex-wrap items-center gap-2 pointer-events-auto">
+      <!-- Search Input with Dropdown -->
+      <div class="relative w-48 sm:w-56">
+        <input
+          id="search-input"
+          type="text"
+          placeholder="搜索电影名飞镜定位..."
+          autocomplete="off"
+          class="w-full pl-8 pr-3 py-1.5 text-xs rounded-xl bg-slate-900/85 backdrop-blur-md border border-slate-700/80 text-slate-100 placeholder-slate-400 focus:outline-none focus:border-amber-400/70 shadow-lg transition-colors"
+        />
+        <svg class="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z"></path>
+        </svg>
+        <div
+          id="search-results"
+          class="hidden absolute left-0 right-0 top-full mt-1.5 max-h-60 overflow-y-auto bg-slate-900/95 backdrop-blur-xl border border-slate-700/80 rounded-xl shadow-2xl divide-y divide-slate-800/80 z-30"
+        ></div>
+      </div>
+
+      <!-- Watch Status Toggle -->
+      <div class="flex items-center p-0.5 rounded-xl bg-slate-900/85 backdrop-blur-md border border-slate-700/80 shadow-lg text-[11px]">
+        <button
+          id="mode-all-btn"
+          class="px-2.5 py-1 rounded-lg font-medium transition-all cursor-pointer bg-slate-700/90 text-slate-100"
+        >
+          全部 50 部
+        </button>
+        <button
+          id="mode-unwatched-btn"
+          class="px-2.5 py-1 rounded-lg font-medium transition-all cursor-pointer text-slate-400 hover:text-slate-200"
+        >
+          仅高亮未看
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <!-- Mobile Filter Toggle Button -->
+  <button
+    id="mobile-filter-toggle"
+    class="sm:hidden absolute top-4 right-4 z-20 px-3 py-2 rounded-xl bg-slate-900/90 backdrop-blur-md border border-slate-700/80 text-xs font-medium text-slate-200 shadow-lg flex items-center gap-1.5"
+  >
+    <span>筛选</span>
+    <span id="mobile-filter-badge" class="hidden px-1.5 py-0.5 text-[10px] rounded-full bg-amber-500/20 text-amber-300">0</span>
+  </button>
+
+  <!-- Top-Right Tri-State Vibe Filter Panel -->
+  <section
+    id="filter-panel"
+    class="hidden sm:block absolute top-16 right-4 sm:top-5 sm:right-6 z-20 w-72 sm:w-80 max-w-[calc(100vw-2rem)] bg-slate-900/85 backdrop-blur-md border border-slate-700/80 rounded-2xl p-4 shadow-2xl"
+  >
+    <div class="flex items-center justify-between mb-1.5">
+      <h2 class="text-sm font-semibold text-slate-100">气质基因筛选</h2>
+      <button
+        id="reset-filter-btn"
+        class="hidden text-xs text-slate-400 hover:text-slate-100 transition-colors cursor-pointer px-1.5 py-0.5 rounded hover:bg-slate-800"
+      >
+        重置
+      </button>
+    </div>
+
+    <div class="flex items-center justify-between text-[11px] text-slate-400 mb-3">
+      <span>单击：+包含 / -排除 / 不限</span>
+      <span id="match-count" class="transition-colors">匹配 50 / 50 部</span>
+    </div>
+
+    <div id="vibe-tags-container" class="flex flex-wrap gap-1.5"></div>
+  </section>
+
+  <!-- Bottom-Left Galaxy & Watched Status Legend -->
+  <div class="hidden md:flex flex-col gap-2 absolute bottom-5 left-6 z-10 bg-slate-900/75 backdrop-blur-md border border-slate-800/90 rounded-2xl px-3.5 py-2.5 text-[11px] text-slate-300 pointer-events-none shadow-xl">
+    <div class="flex items-center gap-3.5 border-b border-slate-800 pb-1.5">
+      <span class="flex items-center gap-1.5">
+        <span class="w-3 h-3 rounded-full border border-dashed border-white/90 flex items-center justify-center">
+          <span class="w-1.5 h-1.5 rounded-full bg-amber-400"></span>
+        </span>
+        <span>白环 = 已看 (20)</span>
+      </span>
+      <span class="flex items-center gap-1.5">
+        <span class="w-2 h-2 rounded-full bg-slate-300"></span>
+        <span>普通星体 = 待看推荐 (30)</span>
+      </span>
+    </div>
+    <div class="flex flex-wrap items-center gap-3 text-[10px] text-slate-400">
+      <span class="flex items-center gap-1"><span class="w-2 h-2 rounded-full bg-[#F59E0B]"></span>温暖日常</span>
+      <span class="flex items-center gap-1"><span class="w-2 h-2 rounded-full bg-[#A78BFA]"></span>美食治愈</span>
+      <span class="flex items-center gap-1"><span class="w-2 h-2 rounded-full bg-[#EC4899]"></span>细腻爱情</span>
+      <span class="flex items-center gap-1"><span class="w-2 h-2 rounded-full bg-[#38BDF8]"></span>诗意哲思</span>
+      <span class="flex items-center gap-1"><span class="w-2 h-2 rounded-full bg-[#EF4444]"></span>反叛解构</span>
+      <span class="flex items-center gap-1"><span class="w-2 h-2 rounded-full bg-[#10B981]"></span>黑色幽默</span>
+    </div>
+  </div>
+
+  <!-- Bottom-Right Zoom & Reset View Controls -->
+  <div class="absolute bottom-5 right-5 z-10 flex flex-col gap-2">
+    <button
+      id="zoom-in-btn"
+      title="放大"
+      class="w-9 h-9 rounded-xl bg-slate-900/85 hover:bg-slate-800 backdrop-blur-md border border-slate-700/80 text-slate-200 flex items-center justify-center shadow-lg transition-colors cursor-pointer text-base font-medium"
+    >
+      +
+    </button>
+    <button
+      id="zoom-out-btn"
+      title="缩小"
+      class="w-9 h-9 rounded-xl bg-slate-900/85 hover:bg-slate-800 backdrop-blur-md border border-slate-700/80 text-slate-200 flex items-center justify-center shadow-lg transition-colors cursor-pointer text-base font-medium"
+    >
+      −
+    </button>
+    <button
+      id="zoom-reset-btn"
+      title="重置视角"
+      class="w-9 h-9 rounded-xl bg-slate-900/85 hover:bg-slate-800 backdrop-blur-md border border-slate-700/80 text-slate-300 flex items-center justify-center shadow-lg transition-colors cursor-pointer text-xs"
+    >
+      ⟲
+    </button>
+  </div>
+
+  <!-- Bottom-Center Floating Edge Explanation Card -->
+  <div
+    id="edge-tooltip"
+    class="tooltip-hidden fixed bottom-6 left-1/2 z-20 max-w-md w-[90%] bg-slate-900/92 backdrop-blur-md border border-slate-700/80 rounded-2xl p-4 shadow-2xl"
+  >
+    <div class="flex items-center justify-between gap-2 text-sm font-semibold text-slate-100">
+      <span id="tooltip-titles" class="truncate"></span>
+      <span id="tooltip-strength" class="text-xs text-amber-400 shrink-0 font-medium"></span>
+    </div>
+    <div id="tooltip-tags" class="flex flex-wrap gap-1.5 my-2"></div>
+    <p id="tooltip-reason" class="text-xs text-slate-300 leading-relaxed"></p>
+  </div>
+
+  <!-- Left Slide-Out Movie Detail Drawer -->
+  <aside
+    id="movie-drawer"
+    class="drawer-closed absolute top-0 left-0 z-30 h-full w-80 sm:w-96 max-w-[90vw] bg-slate-900/95 backdrop-blur-xl border-r border-slate-700/80 shadow-2xl flex flex-col text-slate-100"
+  >
+    <div class="p-5 border-b border-slate-800 flex items-start justify-between gap-3">
+      <div class="min-w-0">
+        <div class="flex items-center gap-2">
+          <span id="drawer-dot" class="w-3 h-3 rounded-full shrink-0"></span>
+          <h2 id="drawer-title" class="text-lg font-bold tracking-wide truncate"></h2>
+          <span id="drawer-watched-badge" class="shrink-0 px-2 py-0.5 text-[10px] font-medium rounded-full"></span>
+        </div>
+        <p id="drawer-subtitle" class="text-xs text-slate-400 mt-1 truncate"></p>
+      </div>
+      <button
+        id="drawer-close-btn"
+        aria-label="关闭详情"
+        class="text-slate-400 hover:text-slate-100 px-2.5 py-1.5 rounded-lg hover:bg-slate-800 transition-colors cursor-pointer text-sm shrink-0"
+      >
+        ✕
+      </button>
+    </div>
+
+    <div class="flex-1 overflow-y-auto p-5 space-y-6">
+      <section>
+        <h3 class="text-xs font-semibold uppercase tracking-wider text-slate-400 mb-2">
+          观影余味
+        </h3>
+        <p id="drawer-summary" class="text-sm text-slate-200 leading-relaxed bg-slate-800/60 border border-slate-700/60 rounded-xl p-3.5"></p>
+      </section>
+
+      <section>
+        <h3 class="text-xs font-semibold uppercase tracking-wider text-slate-400 mb-3">
+          气质基因组成
+        </h3>
+        <div id="drawer-vibes" class="space-y-3"></div>
+      </section>
+
+      <section>
+        <h3 id="drawer-related-title" class="text-xs font-semibold uppercase tracking-wider text-slate-400 mb-3">
+          同频电影推荐
+        </h3>
+        <div id="drawer-related-list" class="space-y-2.5"></div>
+      </section>
+    </div>
+  </aside>
+
+  <script>
+    // =========================================================================
+    // 1. CONTROLLED VIBE VOCABULARY (14 Tags)
+    // =========================================================================
+    const VIBE_VOCAB = [
+      "珍惜平凡日常",
+      "美食治愈",
+      "温柔亲情",
+      "跨越代际的陪伴",
+      "轻奇幻设定",
+      "浪漫童话感",
+      "话痨式爱情",
+      "遗憾与宿命",
+      "文艺怀旧",
+      "欧洲诗意美学",
+      "黑色幽默",
+      "反叛与解构",
+      "存在主义哲思",
+      "暴力美学"
+    ];
+
+    // =========================================================================
+    // 2. 50-MOVIE CUSTOM DATASET (20 Watched + 30 Curated Recommendations)
+    // =========================================================================
+    const MOVIES_DATA = [
+      // ==================== 已看清单 (20部, watched: true) ====================
+      {
+        id: "about-time",
+        title: "时空恋旅人",
+        enTitle: "About Time",
+        year: 2013,
+        watched: true,
+        color: "#F59E0B",
+        summary: "用轻奇幻的穿越设定，讲透珍惜平凡日常与温柔父子情。",
+        vibes: [
+          { tag: "珍惜平凡日常", weight: 0.95 },
+          { tag: "轻奇幻设定", weight: 0.90 },
+          { tag: "温柔亲情", weight: 0.85 },
+          { tag: "浪漫童话感", weight: 0.75 }
+        ]
+      },
+      {
+        id: "eat-drink-man-woman",
+        title: "饮食男女",
+        enTitle: "Eat Drink Man Woman",
+        year: 1994,
+        watched: true,
+        color: "#A78BFA",
+        summary: "一桌色香味俱全的周日家宴，藏着中国式父女最含蓄的牵挂与和解。",
+        vibes: [
+          { tag: "美食治愈", weight: 0.95 },
+          { tag: "温柔亲情", weight: 0.95 },
+          { tag: "珍惜平凡日常", weight: 0.85 }
+        ]
+      },
+      {
+        id: "my-summer-in-provence",
+        title: "普罗旺斯的夏天",
+        enTitle: "My Summer in Provence",
+        year: 2014,
+        watched: true,
+        color: "#F59E0B",
+        summary: "南法阳光与橄榄树下，倔强外公与三个孙辈在摩擦中融化隔阂。",
+        vibes: [
+          { tag: "温柔亲情", weight: 0.95 },
+          { tag: "跨越代际的陪伴", weight: 0.90 },
+          { tag: "珍惜平凡日常", weight: 0.80 },
+          { tag: "欧洲诗意美学", weight: 0.70 }
+        ]
+      },
+      {
+        id: "margueritte",
+        title: "与玛格丽特的午后",
+        enTitle: "My Afternoons with Margueritte",
+        year: 2010,
+        watched: true,
+        color: "#F59E0B",
+        summary: "公园长椅上的朗读时光，九旬老太用文字点亮粗犷大叔的精神世界。",
+        vibes: [
+          { tag: "跨越代际的陪伴", weight: 0.95 },
+          { tag: "珍惜平凡日常", weight: 0.85 },
+          { tag: "欧洲诗意美学", weight: 0.75 }
+        ]
+      },
+      {
+        id: "maudie",
+        title: "莫娣",
+        enTitle: "Maudie",
+        year: 2016,
+        watched: true,
+        color: "#F59E0B",
+        summary: "在简陋小屋的门窗上画满繁花，两个边缘灵魂笨拙却长情的相守。",
+        vibes: [
+          { tag: "珍惜平凡日常", weight: 0.90 },
+          { tag: "遗憾与宿命", weight: 0.75 },
+          { tag: "文艺怀旧", weight: 0.85 }
+        ]
+      },
+      {
+        id: "wonderful-life",
+        title: "生活多美好",
+        enTitle: "It's a Wonderful Life",
+        year: 1946,
+        watched: true,
+        color: "#F59E0B",
+        summary: "天使降临的圣诞夜，让你发现自己平凡的一生早已照亮无数人。",
+        vibes: [
+          { tag: "轻奇幻设定", weight: 0.85 },
+          { tag: "珍惜平凡日常", weight: 0.95 },
+          { tag: "温柔亲情", weight: 0.85 },
+          { tag: "浪漫童话感", weight: 0.80 }
+        ]
+      },
+      {
+        id: "nanny-mcphee",
+        title: "魔法保姆麦克菲",
+        enTitle: "Nanny McPhee",
+        year: 2005,
+        watched: true,
+        color: "#F59E0B",
+        summary: "当你需要她时她留下来，当你不再需要时她离去，温柔又俏皮的英式魔法童话。",
+        vibes: [
+          { tag: "浪漫童话感", weight: 0.95 },
+          { tag: "轻奇幻设定", weight: 0.90 },
+          { tag: "温柔亲情", weight: 0.80 }
+        ]
+      },
+      {
+        id: "hotarubi",
+        title: "萤火之森",
+        enTitle: "Hotarubi no Mori e",
+        year: 2011,
+        watched: true,
+        color: "#EC4899",
+        summary: "不能触碰的夏日山神之约，短暂却在记忆里永远发亮的温柔遗憾。",
+        vibes: [
+          { tag: "轻奇幻设定", weight: 0.90 },
+          { tag: "遗憾与宿命", weight: 0.95 },
+          { tag: "浪漫童话感", weight: 0.85 }
+        ]
+      },
+      {
+        id: "beautiful-bouquet",
+        title: "花束般的恋爱",
+        enTitle: "We Made a Beautiful Bouquet",
+        year: 2021,
+        watched: true,
+        color: "#EC4899",
+        summary: "从百分百契合的文艺同频到被现实慢慢冲淡，拍尽当代爱情最真实的悸动与散场。",
+        vibes: [
+          { tag: "话痨式爱情", weight: 0.95 },
+          { tag: "遗憾与宿命", weight: 0.90 },
+          { tag: "文艺怀旧", weight: 0.85 }
+        ]
+      },
+      {
+        id: "harry-met-sally",
+        title: "当哈利遇上莎莉",
+        enTitle: "When Harry Met Sally...",
+        year: 1989,
+        watched: true,
+        color: "#EC4899",
+        summary: "纽约秋叶与跨年钟声里，两个嘴硬心软的欢喜冤家聊出最经典的爱情喜剧。",
+        vibes: [
+          { tag: "话痨式爱情", weight: 0.95 },
+          { tag: "文艺怀旧", weight: 0.85 },
+          { tag: "珍惜平凡日常", weight: 0.70 }
+        ]
+      },
+      {
+        id: "the-notebook",
+        title: "恋恋笔记本",
+        enTitle: "The Notebook",
+        year: 2004,
+        watched: true,
+        color: "#EC4899",
+        summary: "白发苍苍时依然为你一遍遍读起往事，炽热、古典且毫不掩饰的浪漫主义。",
+        vibes: [
+          { tag: "浪漫童话感", weight: 0.85 },
+          { tag: "文艺怀旧", weight: 0.90 },
+          { tag: "遗憾与宿命", weight: 0.80 }
+        ]
+      },
+      {
+        id: "deconstructing-harry",
+        title: "解构爱情狂",
+        enTitle: "Deconstructing Harry",
+        year: 1997,
+        watched: true,
+        color: "#10B981",
+        summary: "伍迪·艾伦式的尖刻自嘲，在虚构与现实交错的碎碎念中解构亲密关系。",
+        vibes: [
+          { tag: "话痨式爱情", weight: 0.90 },
+          { tag: "黑色幽默", weight: 0.90 },
+          { tag: "反叛与解构", weight: 0.85 }
+        ]
+      },
+      {
+        id: "three-colours-blue",
+        title: "蓝白红三部曲之蓝",
+        enTitle: "Three Colours: Blue",
+        year: 1993,
+        watched: true,
+        color: "#38BDF8",
+        summary: "在极致的蓝调光影与交响乐中，凝视丧亲后的虚无、自由与重新呼吸。",
+        vibes: [
+          { tag: "欧洲诗意美学", weight: 0.95 },
+          { tag: "存在主义哲思", weight: 0.90 },
+          { tag: "遗憾与宿命", weight: 0.80 }
+        ]
+      },
+      {
+        id: "three-colours-white",
+        title: "蓝白红三部曲之白",
+        enTitle: "Three Colours: White",
+        year: 1994,
+        watched: true,
+        color: "#38BDF8",
+        summary: "带着东欧冷冽的黑色幽默，拍出一场既荒诞又深情的“平等”复仇记。",
+        vibes: [
+          { tag: "欧洲诗意美学", weight: 0.85 },
+          { tag: "黑色幽默", weight: 0.90 },
+          { tag: "遗憾与宿命", weight: 0.75 }
+        ]
+      },
+      {
+        id: "clockwork-orange",
+        title: "发条橙",
+        enTitle: "A Clockwork Orange",
+        year: 1971,
+        watched: true,
+        color: "#EF4444",
+        summary: "贝多芬第九交响曲与荒诞反乌托邦碰撞，锋利拷问自由意志与社会规训。",
+        vibes: [
+          { tag: "反叛与解构", weight: 0.95 },
+          { tag: "暴力美学", weight: 0.95 },
+          { tag: "存在主义哲思", weight: 0.85 },
+          { tag: "黑色幽默", weight: 0.75 }
+        ]
+      },
+      {
+        id: "fight-club",
+        title: "搏击俱乐部",
+        enTitle: "Fight Club",
+        year: 1999,
+        watched: true,
+        color: "#EF4444",
+        summary: "对消费主义与现代异化的极致狂想，在毁灭与重构中爆发肾上腺素。",
+        vibes: [
+          { tag: "反叛与解构", weight: 0.95 },
+          { tag: "存在主义哲思", weight: 0.90 },
+          { tag: "暴力美学", weight: 0.85 },
+          { tag: "黑色幽默", weight: 0.80 }
+        ]
+      },
+      {
+        id: "the-matrix",
+        title: "黑客帝国",
+        enTitle: "The Matrix",
+        year: 1999,
+        watched: true,
+        color: "#38BDF8",
+        summary: "红蓝药丸的终极叩问，把赛博哲学与凌厉动作美学融为一体。",
+        vibes: [
+          { tag: "存在主义哲思", weight: 0.95 },
+          { tag: "反叛与解构", weight: 0.90 },
+          { tag: "暴力美学", weight: 0.85 }
+        ]
+      },
+      {
+        id: "inglourious-basterds",
+        title: "无耻混蛋",
+        enTitle: "Inglourious Basterds",
+        year: 2009,
+        watched: true,
+        color: "#EF4444",
+        summary: "昆汀用酣畅淋漓的台词张力与戏谑暴力，在银幕上改写历史爽感。",
+        vibes: [
+          { tag: "暴力美学", weight: 0.95 },
+          { tag: "黑色幽默", weight: 0.90 },
+          { tag: "反叛与解构", weight: 0.85 }
+        ]
+      },
+      {
+        id: "a-summers-tale",
+        title: "夏天的故事",
+        enTitle: "A Summer's Tale",
+        year: 1996,
+        watched: true,
+        color: "#EC4899",
+        summary: "侯麦的海风、吉他与散步闲聊，把年轻人夏日的摇摆与暧昧拍得轻盈如诗。",
+        vibes: [
+          { tag: "话痨式爱情", weight: 0.90 },
+          { tag: "欧洲诗意美学", weight: 0.95 },
+          { tag: "文艺怀旧", weight: 0.80 }
+        ]
+      },
+      {
+        id: "the-martian",
+        title: "火星救援",
+        enTitle: "The Martian",
+        year: 2015,
+        watched: true,
+        color: "#10B981",
+        summary: "在火星种土豆、听迪斯科，用极致乐观的理工科冷幽默对抗孤独绝境。",
+        vibes: [
+          { tag: "黑色幽默", weight: 0.85 },
+          { tag: "存在主义哲思", weight: 0.70 },
+          { tag: "珍惜平凡日常", weight: 0.75 }
+        ]
+      },
+
+      // ==================== 延展推荐：温暖治愈/日常美食系 (13部) ====================
+      {
+        id: "little-forest",
+        title: "小森林",
+        enTitle: "Little Forest",
+        year: 2014,
+        watched: false,
+        color: "#A78BFA",
+        summary: "春种秋收、认真做饭，在极简的四季日常里找回生活秩序。",
+        vibes: [
+          { tag: "美食治愈", weight: 0.95 },
+          { tag: "珍惜平凡日常", weight: 0.95 },
+          { tag: "文艺怀旧", weight: 0.70 }
+        ]
+      },
+      {
+        id: "our-little-sister",
+        title: "海街日记",
+        enTitle: "Our Little Sister",
+        year: 2015,
+        watched: false,
+        color: "#A78BFA",
+        summary: "镰仓老宅、梅子酒与四姐妹的四季流转，温柔克制的日常美学。",
+        vibes: [
+          { tag: "珍惜平凡日常", weight: 0.95 },
+          { tag: "温柔亲情", weight: 0.90 },
+          { tag: "美食治愈", weight: 0.85 }
+        ]
+      },
+      {
+        id: "kamome-diner",
+        title: "海鸥食堂",
+        enTitle: "Kamome Diner",
+        year: 2006,
+        watched: false,
+        color: "#A78BFA",
+        summary: "赫尔辛基街角的肉桂卷与饭团香，云淡风轻地治愈每个路过的灵魂。",
+        vibes: [
+          { tag: "美食治愈", weight: 0.95 },
+          { tag: "珍惜平凡日常", weight: 0.90 },
+          { tag: "欧洲诗意美学", weight: 0.75 }
+        ]
+      },
+      {
+        id: "chef",
+        title: "落魄大厨",
+        enTitle: "Chef",
+        year: 2014,
+        watched: false,
+        color: "#A78BFA",
+        summary: "没有反派和狗血，只有古巴三明治、拉丁音乐和公路上的父子温情。",
+        vibes: [
+          { tag: "美食治愈", weight: 0.95 },
+          { tag: "温柔亲情", weight: 0.85 },
+          { tag: "珍惜平凡日常", weight: 0.75 }
+        ]
+      },
+      {
+        id: "paddington-2",
+        title: "帕丁顿熊2",
+        enTitle: "Paddington 2",
+        year: 2017,
+        watched: false,
+        color: "#F59E0B",
+        summary: "一只礼貌执着的秘鲁小熊，用纯粹善意融化整个伦敦的精致成人童话。",
+        vibes: [
+          { tag: "浪漫童话感", weight: 0.95 },
+          { tag: "轻奇幻设定", weight: 0.85 },
+          { tag: "温柔亲情", weight: 0.85 }
+        ]
+      },
+      {
+        id: "still-walking",
+        title: "步履不停",
+        enTitle: "Still Walking",
+        year: 2008,
+        watched: false,
+        color: "#A78BFA",
+        summary: "夏日归省的一日三餐与琐碎闲聊，拍出东亚家庭最真实的爱与微微遗憾。",
+        vibes: [
+          { tag: "温柔亲情", weight: 0.95 },
+          { tag: "美食治愈", weight: 0.85 },
+          { tag: "珍惜平凡日常", weight: 0.90 },
+          { tag: "遗憾与宿命", weight: 0.70 }
+        ]
+      },
+      {
+        id: "little-miss-sunshine",
+        title: "阳光小美女",
+        enTitle: "Little Miss Sunshine",
+        year: 2006,
+        watched: false,
+        color: "#F59E0B",
+        summary: "一家六个“失败者”挤在破面包车里，用荒诞幽默拥抱所有不完美。",
+        vibes: [
+          { tag: "温柔亲情", weight: 0.90 },
+          { tag: "黑色幽默", weight: 0.85 },
+          { tag: "珍惜平凡日常", weight: 0.75 }
+        ]
+      },
+      {
+        id: "the-intouchables",
+        title: "触不可及",
+        enTitle: "The Intouchables",
+        year: 2011,
+        watched: false,
+        color: "#F59E0B",
+        summary: "跨越阶层的法式互怼喜剧，用平等、松弛与真挚陪伴消解沉重。",
+        vibes: [
+          { tag: "跨越代际的陪伴", weight: 0.90 },
+          { tag: "黑色幽默", weight: 0.75 },
+          { tag: "珍惜平凡日常", weight: 0.80 }
+        ]
+      },
+      {
+        id: "the-chorus",
+        title: "放牛班的春天",
+        enTitle: "The Chorus",
+        year: 2004,
+        watched: false,
+        color: "#F59E0B",
+        summary: "漫天飞舞的纸飞机与清澈童声，一位温柔老师用音乐照亮叛逆少年的冬天。",
+        vibes: [
+          { tag: "跨越代际的陪伴", weight: 0.95 },
+          { tag: "文艺怀旧", weight: 0.85 },
+          { tag: "欧洲诗意美学", weight: 0.80 }
+        ]
+      },
+      {
+        id: "green-book",
+        title: "绿皮书",
+        enTitle: "Green Book",
+        year: 2018,
+        watched: false,
+        color: "#F59E0B",
+        summary: "炸鸡、爵士乐与一路南下的公路斗嘴，两个截然不同的灵魂彼此照亮。",
+        vibes: [
+          { tag: "跨越代际的陪伴", weight: 0.85 },
+          { tag: "美食治愈", weight: 0.70 },
+          { tag: "文艺怀旧", weight: 0.80 }
+        ]
+      },
+      {
+        id: "kikujiro",
+        title: "菊次郎的夏天",
+        enTitle: "Kikujiro",
+        year: 1999,
+        watched: false,
+        color: "#F59E0B",
+        summary: "久石让的夏日旋律里，不靠谱大叔带着男孩开启一场笨拙却无比温柔的公路之旅。",
+        vibes: [
+          { tag: "跨越代际的陪伴", weight: 0.95 },
+          { tag: "浪漫童话感", weight: 0.80 },
+          { tag: "黑色幽默", weight: 0.70 }
+        ]
+      },
+      {
+        id: "big-fish",
+        title: "大鱼",
+        enTitle: "Big Fish",
+        year: 2003,
+        watched: false,
+        color: "#F59E0B",
+        summary: "用童话般天马行空的奇幻故事，包裹最深沉的父子和解。",
+        vibes: [
+          { tag: "轻奇幻设定", weight: 0.95 },
+          { tag: "温柔亲情", weight: 0.95 },
+          { tag: "浪漫童话感", weight: 0.90 }
+        ]
+      },
+      {
+        id: "walter-mitty",
+        title: "白日梦想家",
+        enTitle: "The Secret Life of Walter Mitty",
+        year: 2013,
+        watched: false,
+        color: "#F59E0B",
+        summary: "从爱发呆的普通人到纵身跃入冰岛山海，拍出对生活的重新心动。",
+        vibes: [
+          { tag: "浪漫童话感", weight: 0.80 },
+          { tag: "轻奇幻设定", weight: 0.75 },
+          { tag: "珍惜平凡日常", weight: 0.85 }
+        ]
+      },
+
+      // ==================== 延展推荐：细腻爱情/话痨文艺系 (8部) ====================
+      {
+        id: "before-sunrise",
+        title: "爱在黎明破晓前",
+        enTitle: "Before Sunrise",
+        year: 1995,
+        watched: false,
+        color: "#EC4899",
+        summary: "维也纳街头彻夜未眠的漫步与灵魂对话，话痨爱情片的终极浪漫样本。",
+        vibes: [
+          { tag: "话痨式爱情", weight: 0.98 },
+          { tag: "欧洲诗意美学", weight: 0.85 },
+          { tag: "文艺怀旧", weight: 0.85 }
+        ]
+      },
+      {
+        id: "midnight-in-paris",
+        title: "午夜巴黎",
+        enTitle: "Midnight in Paris",
+        year: 2011,
+        watched: false,
+        color: "#EC4899",
+        summary: "午夜钟声里的黄金时代穿越，浪漫俏皮地劝你爱上眼前的当下。",
+        vibes: [
+          { tag: "轻奇幻设定", weight: 0.90 },
+          { tag: "文艺怀旧", weight: 0.95 },
+          { tag: "欧洲诗意美学", weight: 0.85 },
+          { tag: "珍惜平凡日常", weight: 0.75 }
+        ]
+      },
+      {
+        id: "la-la-land",
+        title: "爱乐之城",
+        enTitle: "La La Land",
+        year: 2016,
+        watched: false,
+        color: "#EC4899",
+        summary: "洛杉矶紫色星空下的爵士与舞步，献给所有追梦人最璀璨的一次回眸遗憾。",
+        vibes: [
+          { tag: "遗憾与宿命", weight: 0.95 },
+          { tag: "浪漫童话感", weight: 0.90 },
+          { tag: "文艺怀旧", weight: 0.85 }
+        ]
+      },
+      {
+        id: "eternal-sunshine",
+        title: "暖暖内含光",
+        enTitle: "Eternal Sunshine of the Spotless Mind",
+        year: 2004,
+        watched: false,
+        color: "#EC4899",
+        summary: "即使洗去全部记忆依然会再次爱上你，用奇幻解构拍出最痛彻又温柔的深情。",
+        vibes: [
+          { tag: "轻奇幻设定", weight: 0.90 },
+          { tag: "遗憾与宿命", weight: 0.90 },
+          { tag: "反叛与解构", weight: 0.75 }
+        ]
+      },
+      {
+        id: "amelie",
+        title: "天使爱美丽",
+        enTitle: "Amélie",
+        year: 2001,
+        watched: false,
+        color: "#EC4899",
+        summary: "色彩明快的法式奇想，在生活缝隙里制造微小而确切的快乐。",
+        vibes: [
+          { tag: "浪漫童话感", weight: 0.95 },
+          { tag: "欧洲诗意美学", weight: 0.85 },
+          { tag: "珍惜平凡日常", weight: 0.85 }
+        ]
+      },
+      {
+        id: "love-letter",
+        title: "情书",
+        enTitle: "Love Letter",
+        year: 1995,
+        watched: false,
+        color: "#EC4899",
+        summary: "雪原呼喊与借书卡背面的素描，把暗恋与怀念拍成永不褪色的纯白诗篇。",
+        vibes: [
+          { tag: "遗憾与宿命", weight: 0.95 },
+          { tag: "文艺怀旧", weight: 0.95 }
+        ]
+      },
+      {
+        id: "her",
+        title: "她",
+        enTitle: "Her",
+        year: 2013,
+        watched: false,
+        color: "#EC4899",
+        summary: "暖橘色调的近未来孤独寓言，一场跨越物种、温柔又怅然的灵魂对话。",
+        vibes: [
+          { tag: "话痨式爱情", weight: 0.85 },
+          { tag: "存在主义哲思", weight: 0.85 },
+          { tag: "遗憾与宿命", weight: 0.85 }
+        ]
+      },
+      {
+        id: "love-actually",
+        title: "真爱至上",
+        enTitle: "Love Actually",
+        year: 2003,
+        watched: false,
+        color: "#EC4899",
+        summary: "伦敦圣诞季的十段爱与牵挂，笨拙、真诚，看完只想去拥抱身边的人。",
+        vibes: [
+          { tag: "珍惜平凡日常", weight: 0.85 },
+          { tag: "温柔亲情", weight: 0.85 },
+          { tag: "浪漫童话感", weight: 0.85 }
+        ]
+      },
+
+      // ==================== 延展推荐：欧洲艺术/哲思奇观系 (4部) ====================
+      {
+        id: "three-colours-red",
+        title: "蓝白红三部曲之红",
+        enTitle: "Three Colours: Red",
+        year: 1994,
+        watched: false,
+        color: "#38BDF8",
+        summary: "退休法官与年轻模特在日内瓦的奇妙交汇，以极致的诗意完成博爱与宿命的闭环。",
+        vibes: [
+          { tag: "欧洲诗意美学", weight: 0.95 },
+          { tag: "跨越代际的陪伴", weight: 0.85 },
+          { tag: "存在主义哲思", weight: 0.85 },
+          { tag: "遗憾与宿命", weight: 0.80 }
+        ]
+      },
+      {
+        id: "truman-show",
+        title: "楚门的世界",
+        enTitle: "The Truman Show",
+        year: 1998,
+        watched: false,
+        color: "#38BDF8",
+        summary: "走出虚假天幕前的那句“早安、午安、晚安”，温柔又震撼的自由宣言。",
+        vibes: [
+          { tag: "存在主义哲思", weight: 0.95 },
+          { tag: "反叛与解构", weight: 0.85 },
+          { tag: "轻奇幻设定", weight: 0.80 }
+        ]
+      },
+      {
+        id: "dead-poets-society",
+        title: "死亡诗社",
+        enTitle: "Dead Poets Society",
+        year: 1989,
+        watched: false,
+        color: "#38BDF8",
+        summary: "站上课桌高喊“船长，我的船长”，用诗歌与理想对抗刻板规训。",
+        vibes: [
+          { tag: "跨越代际的陪伴", weight: 0.90 },
+          { tag: "反叛与解构", weight: 0.80 },
+          { tag: "文艺怀旧", weight: 0.85 }
+        ]
+      },
+      {
+        id: "inception",
+        title: "盗梦空间",
+        enTitle: "Inception",
+        year: 2010,
+        watched: false,
+        color: "#38BDF8",
+        summary: "层层嵌套的梦境奇观与旋转陀螺，在硬核烧脑里藏着最深沉的执念与告别。",
+        vibes: [
+          { tag: "存在主义哲思", weight: 0.90 },
+          { tag: "轻奇幻设定", weight: 0.85 },
+          { tag: "遗憾与宿命", weight: 0.80 }
+        ]
+      },
+
+      // ==================== 延展推荐：反叛解构/黑色幽默系 (5部) ====================
+      {
+        id: "pulp-fiction",
+        title: "低俗小说",
+        enTitle: "Pulp Fiction",
+        year: 1994,
+        watched: false,
+        color: "#EF4444",
+        summary: "环形叙事、荒诞话痨与复古摇滚，彻底颠覆传统类型片的酷炫狂欢。",
+        vibes: [
+          { tag: "暴力美学", weight: 0.95 },
+          { tag: "黑色幽默", weight: 0.95 },
+          { tag: "反叛与解构", weight: 0.90 }
+        ]
+      },
+      {
+        id: "trainspotting",
+        title: "猜火车",
+        enTitle: "Trainspotting",
+        year: 1996,
+        watched: false,
+        color: "#EF4444",
+        summary: "英伦摇滚伴随下的失控青春，用极致反叛的剪辑喊出“选择生活”的荒诞自嘲。",
+        vibes: [
+          { tag: "反叛与解构", weight: 0.95 },
+          { tag: "黑色幽默", weight: 0.85 },
+          { tag: "存在主义哲思", weight: 0.80 }
+        ]
+      },
+      {
+        id: "grand-budapest",
+        title: "布达佩斯大饭店",
+        enTitle: "The Grand Budapest Hotel",
+        year: 2014,
+        watched: false,
+        color: "#10B981",
+        summary: "强迫症级别的粉紫对称美学，用精致荒诞的童话外壳悼念逝去的旧欧洲。",
+        vibes: [
+          { tag: "黑色幽默", weight: 0.90 },
+          { tag: "浪漫童话感", weight: 0.85 },
+          { tag: "欧洲诗意美学", weight: 0.90 },
+          { tag: "文艺怀旧", weight: 0.80 }
+        ]
+      },
+      {
+        id: "parasite",
+        title: "寄生虫",
+        enTitle: "Parasite",
+        year: 2019,
+        watched: false,
+        color: "#10B981",
+        summary: "从令人捧腹的阶层骗局急转直下为锋利寓言，黑色幽默之下寒意彻骨。",
+        vibes: [
+          { tag: "黑色幽默", weight: 0.95 },
+          { tag: "反叛与解构", weight: 0.85 },
+          { tag: "暴力美学", weight: 0.70 }
+        ]
+      },
+      {
+        id: "wild-tales",
+        title: "荒蛮故事",
+        enTitle: "Wild Tales",
+        year: 2014,
+        watched: false,
+        color: "#10B981",
+        summary: "六个瞬间失控的复仇短篇，把现代人的压抑情绪用极度辛辣的黑色幽默炸个痛快。",
+        vibes: [
+          { tag: "黑色幽默", weight: 0.98 },
+          { tag: "暴力美学", weight: 0.85 },
+          { tag: "反叛与解构", weight: 0.85 }
+        ]
+      }
+    ];
+
+    // =========================================================================
+    // 3. CURATED EDGE REASONS + COSINE SIMILARITY AUTO-LINKING ENGINE
+    // =========================================================================
+    const CURATED_REASONS = {
+      "about-time__big-fish": "两部都有极度催泪又克制的父子线，借奇幻外壳把告别拍得像一场温柔的梦。",
+      "about-time__midnight-in-paris": "同样借时空穿越的轻奇幻设定，最后温柔地劝你爱上眼前的当下。",
+      "about-time__wonderful-life": "跨越半个多世纪的灵魂共鸣：都是用奇幻视角让你重新爱上平凡的一天。",
+      "eat-drink-man-woman__still-walking": "一桌家常菜里藏着东亚家庭最含蓄的牵挂，温柔、克制又带着淡淡烟火气。",
+      "eat-drink-man-woman__little-forest": "把做饭拍得极有生命力，看食材滋滋作响的过程本身就是一场情绪按摩。",
+      "eat-drink-man-woman__our-little-sister": "同样以餐桌和四季日常串联亲情，温润平淡却后劲十足。",
+      "beautiful-bouquet__before-sunrise": "话痨式爱情的绝佳对照：一部是彻夜心动的开始，一部是同频共振后的缓缓散场。",
+      "beautiful-bouquet__harry-met-sally": "都在绵密的日常对话里藏满爱情的眉眼，文艺又极富生活质感。",
+      "beautiful-bouquet__la-la-land": "同样把“相爱却走向不同人生阶段”的宿命遗憾拍得既美又让人心碎。",
+      "a-summers-tale__before-sunrise": "在欧洲夏日街头散步聊天，把暧昧与心动拍得像一首轻盈的散文诗。",
+      "three-colours-blue__three-colours-red": "基耶斯洛夫斯基一脉相承的色彩诗学，在静谧光影中探讨自由、宿命与人际联结。",
+      "three-colours-blue__three-colours-white": "同一三部曲的冷暖变奏，同样带着精妙的欧洲艺术质感与对人性的深邃凝视。",
+      "clockwork-orange__fight-club": "对现代规训与异化的极致反叛，同样以尖锐的暴力美学和黑色幽默直击灵魂。",
+      "fight-club__the-matrix": "1999年最震撼的双子星：同样撕开虚假日常的表象，发出存在主义的终极叩问。",
+      "inglourious-basterds__pulp-fiction": "昆汀一脉相承的暴力美学与话痨黑色幽默，台词张力拉满、酣畅淋漓。",
+      "margueritte__the-intouchables": "法式温柔的绝佳范本：跨越年龄与阶层的奇妙相遇，彼此照亮了孤独的日常。",
+      "my-summer-in-provence__margueritte": "都在南法的明媚日光下，细腻描绘了跨越代际的笨拙和解与真挚陪伴。",
+      "deconstructing-harry__midnight-in-paris": "伍迪·艾伦标志性的知识分子碎碎念，在虚实交错中既尖刻又深情。",
+      "the-matrix__truman-show": "红蓝药丸与摄影棚尽头的门，都是关于“觉醒并走出虚假世界”的哲思经典。"
+    };
+
+    const TAG_EXPLANATIONS = {
+      "珍惜平凡日常": "都在细腻地捕捉平凡日子里的微光，看完让人想重新拥抱生活",
+      "美食治愈": "把食物与烹饪拍得极具生命力，自带让人瞬间放松的烟火治愈感",
+      "温柔亲情": "剥离刻意煽情，用日常细节写出家人之间最含蓄也最动人的牵挂",
+      "跨越代际的陪伴": "同样讲述跨越年龄或身份隔阂的奇妙相遇，彼此成为照亮生命的光",
+      "轻奇幻设定": "借轻盈的奇幻设定作为棱镜，折射出最真实柔软的人类情感",
+      "浪漫童话感": "擅长用天马行空的想象力与明快色彩，给现实世界镀上一层童话滤镜",
+      "话痨式爱情": "在绵密机智的对话与灵魂碰撞里，拍出亲密关系最迷人的化学反应",
+      "遗憾与宿命": "把错过、告别与命运的擦肩拍得既克制又余韵悠长",
+      "文艺怀旧": "浸透着迷人的时代胶片质感与怀旧气息，像一封写给旧时光的情书",
+      "欧洲诗意美学": "拥有极具辨识度的欧洲光影与构图诗学，每一帧都自带艺术呼吸感",
+      "黑色幽默": "用荒诞、辛辣又松弛的幽默感消解沉重，笑完之后回味无穷",
+      "反叛与解构": "毫不妥协地打破常规与既有秩序，充满酣畅淋漓的解构快感",
+      "存在主义哲思": "在精彩叙事之下藏着对自由、真实与自我存在意义的深邃叩问",
+      "暴力美学": "以高度风格化的镜头与节奏张力，把冲突与爆发力拍出独特美学"
+    };
+
+    function buildAutoLinks(movies, threshold = 0.38, maxLinksPerNode = 4) {
+      const tagToIdx = Object.fromEntries(VIBE_VOCAB.map((t, i) => [t, i]));
+      const vectors = movies.map(m => {
+        const vec = new Float32Array(VIBE_VOCAB.length);
+        m.vibes.forEach(v => {
+          if (tagToIdx[v.tag] !== undefined) vec[tagToIdx[v.tag]] = v.weight;
+        });
+        return vec;
+      });
+
+      const norms = vectors.map(vec => {
+        let sum = 0;
+        for (let i = 0; i < vec.length; i++) sum += vec[i] * vec[i];
+        return Math.sqrt(sum) || 1e-9;
+      });
+
+      const n = movies.length;
+      const pairMap = new Map();
+
+      for (let i = 0; i < n; i++) {
+        const scores = [];
+        for (let j = 0; j < n; j++) {
+          if (i === j) continue;
+          let dot = 0;
+          for (let k = 0; k < VIBE_VOCAB.length; k++) dot += vectors[i][k] * vectors[j][k];
+          const sim = dot / (norms[i] * norms[j]);
+          if (sim > threshold) {
+            scores.push({ j, sim });
+          }
+        }
+        scores.sort((a, b) => b.sim - a.sim);
+        const top = scores.slice(0, maxLinksPerNode);
+
+        top.forEach(({ j, sim }) => {
+          const a = Math.min(i, j);
+          const b = Math.max(i, j);
+          const key = `${a}_${b}`;
+          if (!pairMap.has(key)) {
+            pairMap.set(key, { i: a, j: b, strength: sim });
+          }
+        });
+      }
+
+      const links = [];
+      pairMap.forEach(({ i, j, strength }) => {
+        const mA = movies[i];
+        const mB = movies[j];
+        const mapA = Object.fromEntries(mA.vibes.map(v => [v.tag, v.weight]));
+        const mapB = Object.fromEntries(mB.vibes.map(v => [v.tag, v.weight]));
+
+        const sharedVibes = Object.keys(mapA)
+          .filter(tag => mapB[tag] !== undefined)
+          .sort((t1, t2) => (mapA[t2] + mapB[t2]) - (mapA[t1] + mapB[t1]));
+
+        if (sharedVibes.length === 0) return;
+
+        const sortedIds = [mA.id, mB.id].sort();
+        const curatedKey = `${sortedIds[0]}__${sortedIds[1]}`;
+        let reason = CURATED_REASONS[curatedKey];
+
+        if (!reason) {
+          const primaryTag = sharedVibes[0];
+          const secondaryTag = sharedVibes[1];
+          if (secondaryTag) {
+            reason = `两者在「${primaryTag}」与「${secondaryTag}」上高度同频，${TAG_EXPLANATIONS[primaryTag]}。`;
+          } else {
+            reason = `两部作品在「${primaryTag}」气质上遥相呼应，${TAG_EXPLANATIONS[primaryTag]}。`;
+          }
+        }
+
+        links.push({
+          source: mA.id,
+          target: mB.id,
+          strength: Number(strength.toFixed(2)),
+          sharedVibes,
+          reason
+        });
+      });
+
+      return links;
+    }
+
+    const GENERATED_LINKS = buildAutoLinks(MOVIES_DATA, 0.38, 3);
+
+    // =========================================================================
+    // 4. APPLICATION STATE
+    // =========================================================================
+    const state = {
+      nodes: MOVIES_DATA.map(d => ({ ...d })),
+      links: GENERATED_LINKS.map(d => ({ ...d })),
+      hoverNode: null,
+      hoverLink: null,
+      selectedMovie: null,
+      tagFilters: {}, // { [tag]: 'include' | 'exclude' }
+      onlyUnwatched: false,
+      filteredNodeIds: new Set(MOVIES_DATA.map(n => n.id)),
+      highlightNodes: new Set(),
+      highlightLinks: new Set(),
+      transform: d3.zoomIdentity,
+      width: window.innerWidth,
+      height: window.innerHeight,
+      dpr: Math.min(window.devicePixelRatio || 1, 2),
+      draggedNode: null,
+      dragStartPos: null,
+      isDragging: false
+    };
+
+    // Subtle twinkling background starfield
+    const bgStars = Array.from({ length: 180 }, () => ({
+      x: Math.random(),
+      y: Math.random(),
+      r: Math.random() * 1.3 + 0.25,
+      baseAlpha: Math.random() * 0.4 + 0.1,
+      speed: Math.random() * 0.0016 + 0.0005,
+      phase: Math.random() * Math.PI * 2
+    }));
+
+    // =========================================================================
+    // 5. DOM REFERENCES
+    // =========================================================================
+    const canvas = document.getElementById('graph-canvas');
+    const ctx = canvas.getContext('2d');
+
+    const searchInput = document.getElementById('search-input');
+    const searchResults = document.getElementById('search-results');
+    const modeAllBtn = document.getElementById('mode-all-btn');
+    const modeUnwatchedBtn = document.getElementById('mode-unwatched-btn');
+
+    const filterPanel = document.getElementById('filter-panel');
+    const mobileFilterToggle = document.getElementById('mobile-filter-toggle');
+    const mobileFilterBadge = document.getElementById('mobile-filter-badge');
+    const vibeTagsContainer = document.getElementById('vibe-tags-container');
+    const resetFilterBtn = document.getElementById('reset-filter-btn');
+    const matchCountEl = document.getElementById('match-count');
+
+    const edgeTooltip = document.getElementById('edge-tooltip');
+    const tooltipTitles = document.getElementById('tooltip-titles');
+    const tooltipStrength = document.getElementById('tooltip-strength');
+    const tooltipTags = document.getElementById('tooltip-tags');
+    const tooltipReason = document.getElementById('tooltip-reason');
+
+    const drawer = document.getElementById('movie-drawer');
+    const drawerDot = document.getElementById('drawer-dot');
+    const drawerTitle = document.getElementById('drawer-title');
+    const drawerWatchedBadge = document.getElementById('drawer-watched-badge');
+    const drawerSubtitle = document.getElementById('drawer-subtitle');
+    const drawerSummary = document.getElementById('drawer-summary');
+    const drawerVibes = document.getElementById('drawer-vibes');
+    const drawerRelatedTitle = document.getElementById('drawer-related-title');
+    const drawerRelatedList = document.getElementById('drawer-related-list');
+    const drawerCloseBtn = document.getElementById('drawer-close-btn');
+
+    // =========================================================================
+    // 6. D3 FORCE SIMULATION & ZOOM SETUP (Tuned for 50 Nodes)
+    // =========================================================================
+    const simulation = d3.forceSimulation(state.nodes)
+      .force('link', d3.forceLink(state.links).id(d => d.id).distance(d => 145 - d.strength * 45))
+      .force('charge', d3.forceManyBody().strength(-390))
+      .force('center', d3.forceCenter(0, 0))
+      .force('collide', d3.forceCollide().radius(36))
+      .force('x', d3.forceX(0).strength(0.04))
+      .force('y', d3.forceY(0).strength(0.04));
+
+    const zoom = d3.zoom()
+      .scaleExtent([0.35, 3.6])
+      .filter(event => {
+        if (event.type === 'mousedown' || event.type === 'touchstart') {
+          const pos = getPointerWorldPos(event);
+          if (findNodeAt(pos.x, pos.y)) return false;
+        }
+        return !event.ctrlKey && !event.button;
+      })
+      .on('zoom', event => {
+        state.transform = event.transform;
+      });
+
+    const d3Canvas = d3.select(canvas);
+    d3Canvas.call(zoom);
+
+    function resizeCanvas() {
+      state.width = window.innerWidth;
+      state.height = window.innerHeight;
+      state.dpr = Math.min(window.devicePixelRatio || 1, 2);
+      canvas.width = state.width * state.dpr;
+      canvas.height = state.height * state.dpr;
+      canvas.style.width = `${state.width}px`;
+      canvas.style.height = `${state.height}px`;
+    }
+
+    function resetCamera(duration = 600) {
+      const initialScale = state.width < 640 ? 0.52 : 0.78;
+      const t = d3.zoomIdentity
+        .translate(state.width / 2, state.height / 2)
+        .scale(initialScale);
+      d3Canvas.transition().duration(duration).call(zoom.transform, t);
+    }
+
+    function focusMovie(movie) {
+      state.selectedMovie = movie;
+      openDrawer(movie);
+
+      const xOffset = state.width >= 640 ? 155 : 0;
+      const targetScale = state.width < 640 ? 1.4 : 1.85;
+      const tx = state.width / 2 + xOffset - movie.x * targetScale;
+      const ty = state.height / 2 - movie.y * targetScale;
+
+      d3Canvas.transition()
+        .duration(650)
+        .ease(d3.easeCubicOut)
+        .call(zoom.transform, d3.zoomIdentity.translate(tx, ty).scale(targetScale));
+    }
+
+    // =========================================================================
+    // 7. HIT TESTING & INTERACTION
+    // =========================================================================
+    function getPointerScreenPos(event) {
+      const rect = canvas.getBoundingClientRect();
+      const clientX = event.touches ? event.touches[0].clientX : event.clientX;
+      const clientY = event.touches ? event.touches[0].clientY : event.clientY;
+      return { x: clientX - rect.left, y: clientY - rect.top };
+    }
+
+    function getPointerWorldPos(event) {
+      const sp = getPointerScreenPos(event);
+      return {
+        x: (sp.x - state.transform.x) / state.transform.k,
+        y: (sp.y - state.transform.y) / state.transform.k
+      };
+    }
+
+    function findNodeAt(wx, wy) {
+      const hitRadius = Math.max(14, 16 / state.transform.k);
+      let closest = null;
+      let minDist = Infinity;
+      for (const node of state.nodes) {
+        const dist = Math.hypot(wx - node.x, wy - node.y);
+        if (dist <= hitRadius && dist < minDist) {
+          minDist = dist;
+          closest = node;
+        }
+      }
+      return closest;
+    }
+
+    function distToSegment(px, py, x1, y1, x2, y2) {
+      const l2 = (x2 - x1) ** 2 + (y2 - y1) ** 2;
+      if (l2 === 0) return Math.hypot(px - x1, py - y1);
+      let t = ((px - x1) * (x2 - x1) + (py - y1) * (y2 - y1)) / l2;
+      t = Math.max(0, Math.min(1, t));
+      return Math.hypot(px - (x1 + t * (x2 - x1)), py - (y1 + t * (y2 - y1)));
+    }
+
+    function findLinkAt(wx, wy) {
+      const hitThreshold = Math.max(6, 8 / state.transform.k);
+      let closest = null;
+      let minDist = Infinity;
+      for (const link of state.links) {
+        const dist = distToSegment(wx, wy, link.source.x, link.source.y, link.target.x, link.target.y);
+        if (dist <= hitThreshold && dist < minDist) {
+          minDist = dist;
+          closest = link;
+        }
+      }
+      return closest;
+    }
+
+    function updateHoverHighlights() {
+      state.highlightNodes.clear();
+      state.highlightLinks.clear();
+
+      if (state.hoverNode) {
+        state.highlightNodes.add(state.hoverNode.id);
+        state.links.forEach(link => {
+          if (link.source.id === state.hoverNode.id || link.target.id === state.hoverNode.id) {
+            state.highlightLinks.add(link);
+            state.highlightNodes.add(link.source.id);
+            state.highlightNodes.add(link.target.id);
+          }
+        });
+      } else if (state.hoverLink) {
+        state.highlightLinks.add(state.hoverLink);
+        state.highlightNodes.add(state.hoverLink.source.id);
+        state.highlightNodes.add(state.hoverLink.target.id);
+      }
+
+      if (state.hoverLink) {
+        const l = state.hoverLink;
+        tooltipTitles.textContent = `《${l.source.title}》 ↔ 《${l.target.title}》`;
+        tooltipStrength.textContent = `气质契合度 ${Math.round(l.strength * 100)}%`;
+        tooltipTags.innerHTML = l.sharedVibes
+          .map(tag => `<span class="px-2 py-0.5 text-xs rounded-full bg-amber-500/15 text-amber-300 border border-amber-500/30"># ${tag}</span>`)
+          .join('');
+        tooltipReason.textContent = l.reason;
+        edgeTooltip.classList.remove('tooltip-hidden');
+        edgeTooltip.classList.add('tooltip-visible');
+      } else {
+        edgeTooltip.classList.remove('tooltip-visible');
+        edgeTooltip.classList.add('tooltip-hidden');
+      }
+    }
+
+    canvas.addEventListener('mousemove', event => {
+      const wp = getPointerWorldPos(event);
+      if (state.draggedNode) {
+        const sp = getPointerScreenPos(event);
+        if (Math.hypot(sp.x - state.dragStartPos.x, sp.y - state.dragStartPos.y) > 4) {
+          state.isDragging = true;
+        }
+        state.draggedNode.fx = wp.x;
+        state.draggedNode.fy = wp.y;
+        return;
+      }
+
+      const node = findNodeAt(wp.x, wp.y);
+      const link = node ? null : findLinkAt(wp.x, wp.y);
+
+      if (node !== state.hoverNode || link !== state.hoverLink) {
+        state.hoverNode = node;
+        state.hoverLink = link;
+        canvas.style.cursor = node || link ? 'pointer' : 'grab';
+        updateHoverHighlights();
+      }
+    });
+
+    canvas.addEventListener('mousedown', event => {
+      const wp = getPointerWorldPos(event);
+      const node = findNodeAt(wp.x, wp.y);
+      if (node) {
+        state.draggedNode = node;
+        state.dragStartPos = getPointerScreenPos(event);
+        state.isDragging = false;
+        node.fx = node.x;
+        node.fy = node.y;
+        simulation.alphaTarget(0.25).restart();
+        canvas.style.cursor = 'grabbing';
+      }
+    });
+
+    window.addEventListener('mouseup', () => {
+      if (state.draggedNode) {
+        const clickedNode = state.draggedNode;
+        const wasDragging = state.isDragging;
+        clickedNode.fx = null;
+        clickedNode.fy = null;
+        state.draggedNode = null;
+        state.isDragging = false;
+        simulation.alphaTarget(0);
+        canvas.style.cursor = 'pointer';
+
+        if (!wasDragging) {
+          focusMovie(clickedNode);
+        }
+      }
+    });
+
+    canvas.addEventListener('touchstart', event => {
+      if (event.touches.length !== 1) return;
+      const wp = getPointerWorldPos(event);
+      const node = findNodeAt(wp.x, wp.y);
+      if (node) {
+        state.draggedNode = node;
+        state.dragStartPos = getPointerScreenPos(event);
+        state.isDragging = false;
+        node.fx = node.x;
+        node.fy = node.y;
+        simulation.alphaTarget(0.25).restart();
+      } else {
+        const link = findLinkAt(wp.x, wp.y);
+        state.hoverNode = null;
+        state.hoverLink = link;
+        updateHoverHighlights();
+      }
+    }, { passive: true });
+
+    canvas.addEventListener('touchmove', event => {
+      if (!state.draggedNode || event.touches.length !== 1) return;
+      const sp = getPointerScreenPos(event);
+      if (Math.hypot(sp.x - state.dragStartPos.x, sp.y - state.dragStartPos.y) > 5) {
+        state.isDragging = true;
+      }
+      const wp = getPointerWorldPos(event);
+      state.draggedNode.fx = wp.x;
+      state.draggedNode.fy = wp.y;
+    }, { passive: true });
+
+    canvas.addEventListener('touchend', () => {
+      if (state.draggedNode) {
+        const tappedNode = state.draggedNode;
+        const wasDragging = state.isDragging;
+        tappedNode.fx = null;
+        tappedNode.fy = null;
+        state.draggedNode = null;
+        state.isDragging = false;
+        simulation.alphaTarget(0);
+
+        if (!wasDragging) {
+          focusMovie(tappedNode);
+        }
+      }
+    });
+
+    // =========================================================================
+    // 8. SEARCH & WATCH STATUS FILTER
+    // =========================================================================
+    searchInput.addEventListener('input', () => {
+      const q = searchInput.value.trim().toLowerCase();
+      if (!q) {
+        searchResults.classList.add('hidden');
+        return;
+      }
+      const matches = state.nodes.filter(
+        n => n.title.toLowerCase().includes(q) || n.enTitle.toLowerCase().includes(q)
+      );
+      if (matches.length === 0) {
+        searchResults.innerHTML = `<div class="px-3 py-2.5 text-xs text-slate-400">未找到匹配的电影</div>`;
+      } else {
+        searchResults.innerHTML = matches.slice(0, 8).map(m => `
+          <button
+            data-id="${m.id}"
+            class="w-full text-left px-3 py-2 hover:bg-slate-800/90 flex items-center justify-between gap-2 transition-colors cursor-pointer"
+          >
+            <div class="flex items-center gap-2 min-w-0">
+              <span class="w-2 h-2 rounded-full shrink-0" style="background-color: ${m.color};"></span>
+              <span class="text-xs font-medium text-slate-100 truncate">${m.title}</span>
+              <span class="text-[10px] text-slate-500 shrink-0">${m.year}</span>
+            </div>
+            <span class="text-[10px] px-1.5 py-0.5 rounded-full shrink-0 ${m.watched ? 'bg-slate-700 text-slate-200' : 'bg-amber-500/15 text-amber-300'}">
+              ${m.watched ? '已看' : '推荐'}
+            </span>
+          </button>
+        `).join('');
+
+        searchResults.querySelectorAll('button[data-id]').forEach(btn => {
+          btn.addEventListener('click', () => {
+            const target = state.nodes.find(n => n.id === btn.getAttribute('data-id'));
+            if (target) {
+              focusMovie(target);
+              searchInput.value = '';
+              searchResults.classList.add('hidden');
+            }
+          });
+        });
+      }
+      searchResults.classList.remove('hidden');
+    });
+
+    document.addEventListener('click', e => {
+      if (!searchInput.contains(e.target) && !searchResults.contains(e.target)) {
+        searchResults.classList.add('hidden');
+      }
+    });
+
+    modeAllBtn.addEventListener('click', () => {
+      state.onlyUnwatched = false;
+      modeAllBtn.className = 'px-2.5 py-1 rounded-lg font-medium transition-all cursor-pointer bg-slate-700/90 text-slate-100';
+      modeUnwatchedBtn.className = 'px-2.5 py-1 rounded-lg font-medium transition-all cursor-pointer text-slate-400 hover:text-slate-200';
+      computeFilteredNodes();
+    });
+
+    modeUnwatchedBtn.addEventListener('click', () => {
+      state.onlyUnwatched = true;
+      modeUnwatchedBtn.className = 'px-2.5 py-1 rounded-lg font-medium transition-all cursor-pointer bg-amber-500/25 text-amber-300';
+      modeAllBtn.className = 'px-2.5 py-1 rounded-lg font-medium transition-all cursor-pointer text-slate-400 hover:text-slate-200';
+      computeFilteredNodes();
+    });
+
+    // =========================================================================
+    // 9. TRI-STATE VIBE FILTER PANEL
+    // =========================================================================
+    function computeFilteredNodes() {
+      const entries = Object.entries(state.tagFilters);
+      const hasTagFilter = entries.length > 0;
+      const includes = entries.filter(([, s]) => s === 'include').map(([t]) => t);
+      const excludes = entries.filter(([, s]) => s === 'exclude').map(([t]) => t);
+
+      const matched = new Set();
+      state.nodes.forEach(node => {
+        if (state.onlyUnwatched && node.watched) return;
+        const nodeTagSet = new Set(node.vibes.map(v => v.tag));
+        const okInc = includes.every(t => nodeTagSet.has(t));
+        const okExc = excludes.every(t => !nodeTagSet.has(t));
+        if (okInc && okExc) matched.add(node.id);
+      });
+      state.filteredNodeIds = matched;
+
+      matchCountEl.textContent = `匹配 ${matched.size} / ${state.nodes.length} 部`;
+      if (hasTagFilter || state.onlyUnwatched) {
+        matchCountEl.classList.add('text-amber-400', 'font-medium');
+      } else {
+        matchCountEl.classList.remove('text-amber-400', 'font-medium');
+      }
+
+      if (hasTagFilter) {
+        resetFilterBtn.classList.remove('hidden');
+        mobileFilterBadge.textContent = entries.length;
+        mobileFilterBadge.classList.remove('hidden');
+      } else {
+        resetFilterBtn.classList.add('hidden');
+        mobileFilterBadge.classList.add('hidden');
+      }
+    }
+
+    function renderFilterTags() {
+      vibeTagsContainer.innerHTML = '';
+      VIBE_VOCAB.forEach(tag => {
+        const current = state.tagFilters[tag];
+        const btn = document.createElement('button');
+
+        let classes = 'px-2 py-1 text-[11px] rounded-full border transition-all cursor-pointer select-none ';
+        let label = tag;
+
+        if (current === 'include') {
+          classes += 'bg-emerald-500/20 text-emerald-300 border-emerald-500/50 font-medium shadow-[0_0_10px_rgba(16,185,129,0.18)]';
+          label = `+ ${tag}`;
+        } else if (current === 'exclude') {
+          classes += 'bg-rose-500/20 text-rose-300 border-rose-500/50 line-through opacity-90';
+          label = `- ${tag}`;
+        } else {
+          classes += 'bg-slate-800/80 text-slate-300 border-slate-700 hover:border-slate-500 hover:text-slate-100';
+        }
+
+        btn.className = classes;
+        btn.textContent = label;
+        btn.addEventListener('click', () => {
+          if (!state.tagFilters[tag]) {
+            state.tagFilters[tag] = 'include';
+          } else if (state.tagFilters[tag] === 'include') {
+            state.tagFilters[tag] = 'exclude';
+          } else {
+            delete state.tagFilters[tag];
+          }
+          computeFilteredNodes();
+          renderFilterTags();
+        });
+
+        vibeTagsContainer.appendChild(btn);
+      });
+    }
+
+    resetFilterBtn.addEventListener('click', () => {
+      state.tagFilters = {};
+      computeFilteredNodes();
+      renderFilterTags();
+    });
+
+    mobileFilterToggle.addEventListener('click', () => {
+      filterPanel.classList.toggle('hidden');
+    });
+
+    // =========================================================================
+    // 10. LEFT SLIDE-OUT MOVIE DETAIL DRAWER
+    // =========================================================================
+    function openDrawer(movie) {
+      drawerDot.style.backgroundColor = movie.color;
+      drawerDot.style.boxShadow = `0 0 12px ${movie.color}`;
+      drawerTitle.textContent = movie.title;
+      drawerSubtitle.textContent = `${movie.enTitle} · ${movie.year}`;
+      drawerSummary.textContent = `“${movie.summary}”`;
+
+      if (movie.watched) {
+        drawerWatchedBadge.textContent = '已看';
+        drawerWatchedBadge.className = 'shrink-0 px-2 py-0.5 text-[10px] font-medium rounded-full bg-slate-700/90 text-slate-200 border border-slate-500/60';
+      } else {
+        drawerWatchedBadge.textContent = '待看推荐';
+        drawerWatchedBadge.className = 'shrink-0 px-2 py-0.5 text-[10px] font-medium rounded-full bg-amber-500/20 text-amber-300 border border-amber-500/40';
+      }
+
+      const sortedVibes = [...movie.vibes].sort((a, b) => b.weight - a.weight);
+      drawerVibes.innerHTML = sortedVibes.map(v => {
+        const pct = Math.round(v.weight * 100);
+        return `
+          <div>
+            <div class="flex items-center justify-between text-xs mb-1.5">
+              <span class="text-slate-200 font-medium"># ${v.tag}</span>
+              <span class="text-slate-400">${pct}%</span>
+            </div>
+            <div class="w-full h-1.5 bg-slate-800 rounded-full overflow-hidden">
+              <div
+                class="vibe-bar h-full rounded-full transition-all duration-700 ease-out"
+                data-target="${pct}%"
+                style="width: 0%; background-color: ${movie.color};"
+              ></div>
+            </div>
+          </div>
+        `;
+      }).join('');
+
+      requestAnimationFrame(() => {
+        drawerVibes.querySelectorAll('.vibe-bar').forEach(bar => {
+          bar.style.width = bar.getAttribute('data-target');
+        });
+      });
+
+      const related = [];
+      state.links.forEach(link => {
+        if (link.source.id === movie.id) related.push({ target: link.target, link });
+        else if (link.target.id === movie.id) related.push({ target: link.source, link });
+      });
+      related.sort((a, b) => b.link.strength - a.link.strength);
+
+      drawerRelatedTitle.textContent = `同频电影推荐 (${related.length})`;
+      drawerRelatedList.innerHTML = '';
+
+      related.forEach(({ target, link }) => {
+        const btn = document.createElement('button');
+        btn.className = 'w-full text-left p-3 rounded-xl bg-slate-800/50 hover:bg-slate-800 border border-slate-700/60 hover:border-slate-500/80 transition-all cursor-pointer group';
+        btn.innerHTML = `
+          <div class="flex items-center justify-between mb-1.5 gap-2">
+            <div class="flex items-center gap-2 min-w-0">
+              <span class="w-2 h-2 rounded-full shrink-0" style="background-color: ${target.color}; box-shadow: 0 0 6px ${target.color};"></span>
+              <span class="text-sm font-semibold text-slate-100 group-hover:text-amber-300 transition-colors truncate">${target.title}</span>
+              <span class="text-[10px] px-1.5 py-0.5 rounded-full shrink-0 ${target.watched ? 'bg-slate-700/80 text-slate-300' : 'bg-amber-500/15 text-amber-300'}">${target.watched ? '已看' : '未看'}</span>
+            </div>
+            <span class="text-xs font-medium text-amber-400 shrink-0">${Math.round(link.strength * 100)}%</span>
+          </div>
+          <div class="flex flex-wrap gap-1 mb-1.5">
+            ${link.sharedVibes.map(tag => `<span class="px-1.5 py-0.5 text-[10px] rounded bg-amber-500/15 text-amber-300 border border-amber-500/25">${tag}</span>`).join('')}
+          </div>
+          <p class="text-xs text-slate-400 leading-relaxed">${link.reason}</p>
+        `;
+        btn.addEventListener('click', () => focusMovie(target));
+        drawerRelatedList.appendChild(btn);
+      });
+
+      drawer.classList.remove('drawer-closed');
+      drawer.classList.add('drawer-open');
+    }
+
+    function closeDrawer() {
+      state.selectedMovie = null;
+      drawer.classList.remove('drawer-open');
+      drawer.classList.add('drawer-closed');
+    }
+
+    drawerCloseBtn.addEventListener('click', closeDrawer);
+
+    document.getElementById('zoom-in-btn').addEventListener('click', () => {
+      d3Canvas.transition().duration(300).call(zoom.scaleBy, 1.35);
+    });
+    document.getElementById('zoom-out-btn').addEventListener('click', () => {
+      d3Canvas.transition().duration(300).call(zoom.scaleBy, 0.74);
+    });
+    document.getElementById('zoom-reset-btn').addEventListener('click', () => {
+      resetCamera(500);
+    });
+
+    // =========================================================================
+    // 11. 60FPS CANVAS RENDER LOOP
+    // =========================================================================
+    function render(time) {
+      ctx.save();
+      ctx.scale(state.dpr, state.dpr);
+
+      // Deep space background
+      ctx.fillStyle = '#070B14';
+      ctx.fillRect(0, 0, state.width, state.height);
+
+      // Subtle nebula glow
+      const nebula = ctx.createRadialGradient(
+        state.width * 0.5, state.height * 0.48, 30,
+        state.width * 0.5, state.height * 0.48, Math.max(state.width, state.height) * 0.65
+      );
+      nebula.addColorStop(0, 'rgba(30, 41, 59, 0.25)');
+      nebula.addColorStop(1, 'rgba(7, 11, 20, 0)');
+      ctx.fillStyle = nebula;
+      ctx.fillRect(0, 0, state.width, state.height);
+
+      // Twinkling star dust
+      for (const s of bgStars) {
+        const alpha = s.baseAlpha + Math.sin(time * s.speed + s.phase) * 0.16;
+        ctx.fillStyle = `rgba(226, 232, 240, ${Math.max(0.04, alpha)})`;
+        ctx.beginPath();
+        ctx.arc(s.x * state.width, s.y * state.height, s.r, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      // Apply camera transform
+      ctx.translate(state.transform.x, state.transform.y);
+      ctx.scale(state.transform.k, state.transform.k);
+
+      const isHovering = state.hoverNode !== null || state.hoverLink !== null;
+      const hasActiveFilter = Object.keys(state.tagFilters).length > 0 || state.onlyUnwatched;
+
+      // Draw Links
+      for (const link of state.links) {
+        const sx = link.source.x;
+        const sy = link.source.y;
+        const tx = link.target.x;
+        const ty = link.target.y;
+
+        let isHighlighted = false;
+        let strokeColor = 'rgba(148, 163, 184, 0.18)';
+        let lineWidth = 1.0 / Math.sqrt(state.transform.k);
+
+        if (isHovering) {
+          if (state.highlightLinks.has(link)) {
+            isHighlighted = true;
+            strokeColor = 'rgba(248, 250, 252, 0.85)';
+            lineWidth = 2.2 / Math.sqrt(state.transform.k);
+          } else {
+            strokeColor = 'rgba(148, 163, 184, 0.04)';
+          }
+        } else if (hasActiveFilter) {
+          const bothMatch =
+            state.filteredNodeIds.has(link.source.id) &&
+            state.filteredNodeIds.has(link.target.id);
+          if (bothMatch) {
+            isHighlighted = true;
+            strokeColor = 'rgba(251, 191, 36, 0.70)';
+            lineWidth = 1.9 / Math.sqrt(state.transform.k);
+          } else {
+            strokeColor = 'rgba(148, 163, 184, 0.04)';
+          }
+        }
+
+        ctx.beginPath();
+        ctx.moveTo(sx, sy);
+        ctx.lineTo(tx, ty);
+        ctx.strokeStyle = strokeColor;
+        ctx.lineWidth = lineWidth;
+        ctx.stroke();
+
+        // Flowing particles on highlighted links
+        if (isHighlighted) {
+          const particleColor = isHovering ? '#F8FAFC' : '#FBBF24';
+          for (let p = 0; p < 2; p++) {
+            const progress = ((time * 0.00042) + p * 0.5) % 1;
+            const px = sx + (tx - sx) * progress;
+            const py = sy + (ty - sy) * progress;
+            ctx.beginPath();
+            ctx.arc(px, py, 2.5 / Math.sqrt(state.transform.k), 0, Math.PI * 2);
+            ctx.fillStyle = particleColor;
+            ctx.fill();
+          }
+        }
+      }
+
+      // Draw Nodes
+      for (const node of state.nodes) {
+        const isNodeHighlighted = isHovering
+          ? state.highlightNodes.has(node.id)
+          : (!hasActiveFilter || state.filteredNodeIds.has(node.id));
+
+        const isHoveredTarget = state.hoverNode && state.hoverNode.id === node.id;
+        const isSelectedTarget = state.selectedMovie && state.selectedMovie.id === node.id;
+        const baseRadius = isHoveredTarget || isSelectedTarget ? 10 : (node.watched ? 7.8 : 6.8);
+
+        ctx.save();
+        ctx.globalAlpha = isNodeHighlighted ? 1 : 0.14;
+
+        // Outer soft halo
+        if (isNodeHighlighted) {
+          const haloRadius = baseRadius * (isHoveredTarget || isSelectedTarget ? 2.4 : 1.85);
+          const grad = ctx.createRadialGradient(node.x, node.y, baseRadius * 0.35, node.x, node.y, haloRadius);
+          grad.addColorStop(0, `${node.color}60`);
+          grad.addColorStop(1, `${node.color}00`);
+          ctx.beginPath();
+          ctx.arc(node.x, node.y, haloRadius, 0, Math.PI * 2);
+          ctx.fillStyle = grad;
+          ctx.fill();
+        }
+
+        // Watched movie indicator: soft white dashed orbital ring
+        if (node.watched) {
+          ctx.save();
+          ctx.beginPath();
+          ctx.setLineDash([3, 2.5]);
+          ctx.arc(node.x, node.y, baseRadius + 3.6, 0, Math.PI * 2);
+          ctx.strokeStyle = 'rgba(248, 250, 252, 0.85)';
+          ctx.lineWidth = 1.2 / Math.sqrt(state.transform.k);
+          ctx.stroke();
+          ctx.restore();
+        }
+
+        // Selected solid focus ring
+        if (isSelectedTarget) {
+          ctx.beginPath();
+          ctx.arc(node.x, node.y, baseRadius + 6.5, 0, Math.PI * 2);
+          ctx.strokeStyle = '#FBBF24';
+          ctx.lineWidth = 1.6 / Math.sqrt(state.transform.k);
+          ctx.stroke();
+        }
+
+        // Core planet body
+        ctx.beginPath();
+        ctx.arc(node.x, node.y, baseRadius, 0, Math.PI * 2);
+        ctx.fillStyle = node.color;
+        ctx.fill();
+
+        // Subtle 3D specular highlight
+        ctx.beginPath();
+        ctx.arc(node.x - baseRadius * 0.28, node.y - baseRadius * 0.28, baseRadius * 0.3, 0, Math.PI * 2);
+        ctx.fillStyle = 'rgba(255, 255, 255, 0.35)';
+        ctx.fill();
+
+        // Movie title label
+        const fontSize = Math.max(10.5 / Math.sqrt(state.transform.k), 7.8);
+        ctx.font = `600 ${fontSize}px Inter, -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif`;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'top';
+        ctx.fillStyle = isNodeHighlighted ? '#F8FAFC' : '#64748B';
+        ctx.fillText(node.title, node.x, node.y + baseRadius + (node.watched ? 6.5 : 4.5));
+
+        ctx.restore();
+      }
+
+      ctx.restore();
+      requestAnimationFrame(render);
+    }
+
+    // =========================================================================
+    // 12. INITIALIZATION
+    // =========================================================================
+    window.addEventListener('resize', resizeCanvas);
+
+    window.onload = function () {
+      resizeCanvas();
+      renderFilterTags();
+      computeFilteredNodes();
+      resetCamera(0);
+      requestAnimationFrame(render);
+    };
+  </script>
+</body>
+</html>
